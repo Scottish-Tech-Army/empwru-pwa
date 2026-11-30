@@ -4,6 +4,8 @@ import {
   saveBaselineResponse,
   replaceBaselineResponse,
   clearBaselineResponse,
+  isStillSignedInAs,
+  primeStorageUserScope,
   type BaselineResponse,
 } from "@/lib/storage";
 
@@ -33,7 +35,9 @@ async function getCurrentUserId(): Promise<string | null> {
     return null;
   }
 
-  return session?.user?.id ?? null;
+  const userId = session?.user?.id ?? null;
+  primeStorageUserScope(userId);
+  return userId;
 }
 
 /**
@@ -66,6 +70,11 @@ export async function loadBaselineForCurrentUser(): Promise<BaselineLoadResult> 
       baseline: getBaselineResponse(),
       source: "local-storage",
     };
+  }
+
+  // Signed out while loading — don't cache this user's baseline as guest data.
+  if (!isStillSignedInAs(userId)) {
+    return { baseline: {}, source: "supabase" };
   }
 
   if (data?.responses) {

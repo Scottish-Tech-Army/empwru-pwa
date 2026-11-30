@@ -105,6 +105,14 @@ function claimGuestDataForUser(userId: string): void {
   });
 }
 
+/** Remove every key scoped to `userId` from this browser. */
+function clearStoredDataForUser(userId: string): void {
+  const suffix = `${SCOPE_SEPARATOR}${userId}`;
+  Object.keys(localStorage)
+    .filter((key) => key.endsWith(suffix))
+    .forEach((key) => localStorage.removeItem(key));
+}
+
 /**
  * Refresh the cached current-user id and react to it changing. Called both
  * reactively (Supabase's auth listener, below) and directly by
@@ -120,6 +128,11 @@ function updateCurrentUserId(nextUserId: string | null): void {
 
   if (nextUserId) {
     claimGuestDataForUser(nextUserId);
+  } else if (currentUserId) {
+    // Signed out — by the user, or by Supabase because the server rejected
+    // the session (e.g. account deleted from another device). Either way,
+    // don't leave that user's data behind; it re-hydrates on next sign-in.
+    clearStoredDataForUser(currentUserId);
   }
 
   currentUserId = nextUserId;
@@ -135,6 +148,16 @@ if (isBrowser()) {
   supabase.auth.onAuthStateChange((_event, session) => {
     updateCurrentUserId(session?.user?.id ?? null);
   });
+}
+
+/**
+ * Whether `userId` is still the signed-in user. Supabase loads check this
+ * before caching their result: a load started before sign-out can resolve
+ * after it, and would otherwise write that user's data into the unscoped
+ * guest keys — where the next account to sign in here would claim it.
+ */
+export function isStillSignedInAs(userId: string): boolean {
+  return currentUserId === userId;
 }
 
 /**
@@ -180,7 +203,9 @@ export function cacheDisplayName(name: string): void {
  * comparison against a value that doesn't change out from under it.
  */
 function isWithinFirstSeenDay(key: string): boolean {
-  if (!isBrowser()) return false;
+  // Signed out (e.g. a dashboard check still running after sign-out): don't
+  // record a first-seen day in the unscoped guest key.
+  if (!isBrowser() || !currentUserId) return false;
 
   const storageKey = scopedKey(key);
   const today = new Date().toDateString();
@@ -409,7 +434,7 @@ function isFirstDueDateToday(completedAt: string): boolean {
  * for this specific 6-week period (re-prompts once the next period starts).
  */
 export function shouldShowBaselineReminder(): boolean {
-  if (!isBrowser()) return false;
+  if (!isBrowser() || !currentUserId) return false;
 
   const { completedAt } = getBaselineResponse();
   const daysSinceCompleted = getDaysSinceBaselineCompleted();
@@ -607,6 +632,7 @@ export async function loadGoalsFromSupabase(): Promise<Goal[]> {
 
   const remoteGoals = (data ?? []).map((row) => mapGoalFromSupabase(row as Record<string, unknown>));
   console.debug("loadGoalsFromSupabase: userId=", userId, "rows=", (data ?? []).length, "mapped=", remoteGoals.length);
+  if (!isStillSignedInAs(userId)) return [];
 
   // Always mirror the remote result locally, including empty results —
   // otherwise a deleted-down-to-zero goal list leaves a stale cached goal behind.
@@ -632,7 +658,7 @@ export async function loadGoalByIdFromSupabase(id: string): Promise<Goal | null>
     return null;
   }
 
-  if (!data) {
+  if (!data || !isStillSignedInAs(userId)) {
     return null;
   }
 
@@ -1032,6 +1058,7 @@ export async function loadCheckInsFromSupabase(): Promise<CheckIn[]> {
   }
 
   const remoteCheckIns = (data ?? []).map((row) => mapCheckInFromSupabase(row as Record<string, unknown>));
+  if (!isStillSignedInAs(userId)) return [];
 
   // Always mirror the remote result locally, including empty results —
   // otherwise a deleted-down-to-zero checkin list leaves a stale cached entry behind.
@@ -1202,7 +1229,8 @@ function isPastPreferredReminderTime(): boolean {
  * it's due) from the next day on.
  */
 export function shouldShowCheckInReminder(): boolean {
-  if (!isBrowser()) return false;
+  // Reminders are per user — none once signed out (e.g. another tab logged out).
+  if (!isBrowser() || !currentUserId) return false;
   if (hasCheckedInThisWeek()) return false;
   if (isWithinFirstSeenDay(STORAGE_KEYS.CHECKIN_REMINDER_INTRO_SEEN)) return false;
   if (!isPastPreferredReminderTime()) return false;
@@ -1403,6 +1431,7 @@ export async function loadDiscoveryDataFromSupabase(): Promise<DiscoveryData> {
   }
 
   const remoteData = (data?.payload as DiscoveryData | undefined) ?? DEFAULT_DISCOVERY;
+  if (!isStillSignedInAs(userId)) return DEFAULT_DISCOVERY;
 
   // Always mirror the remote result locally, including empty results —
   // otherwise a deleted discovery_data row leaves stale cached entries behind.

@@ -38,6 +38,33 @@ const CREATE_ACCOUNT_ROUTES = ["/create-account"];
 // never be redirected away from before it's had a chance to run.
 const BYPASS_ROUTES = ["/reset"];
 
+// Auth errors meaning the server no longer recognises this device's session
+// — e.g. the account was deleted (or signed out everywhere) from another
+// device. Network/offline failures never carry these, so an offline PWA
+// launch can't trigger a wipe.
+const REVOKED_SESSION_CODES = ["user_not_found", "session_not_found", "refresh_token_not_found"];
+
+/**
+ * getSession() trusts the locally cached access token, so on another device
+ * a deleted account still looks signed in until that token expires. Ask the
+ * server instead, and sign this device out if the account is gone — the
+ * sign-out clears this user's local data (see storage.ts). Returns whether
+ * this device is now signed out.
+ */
+async function signOutIfAccountGone(): Promise<boolean> {
+  const { data, error } = await supabase.auth.getUser();
+  if (data.user || !error) return false;
+
+  if (error.code && REVOKED_SESSION_CODES.includes(error.code)) {
+    await supabase.auth.signOut({ scope: "local" });
+    return true;
+  }
+
+  // Supabase's own background refresh already found the session revoked
+  // and signed out before we asked.
+  return error.name === "AuthSessionMissingError";
+}
+
 function matches(pathname: string, routes: string[]): boolean {
   return routes.some((route) => pathname === route || pathname.startsWith(`${route}/`));
 }
@@ -75,6 +102,24 @@ export default function AppGuard({ children }: { children: React.ReactNode }) {
       } = await supabase.auth.getSession();
 
       if (!active) return;
+
+      if (session && hydratedUserId.current !== session.user.id) {
+        // First load / sign-in: confirm the account still exists before
+        // rendering anything from it.
+        const signedOut = await signOutIfAccountGone();
+        if (!active) return;
+        if (signedOut) {
+          router.replace(SIGNED_OUT_LANDING);
+          return;
+        }
+      } else if (session) {
+        // Already confirmed this page load; recheck on each page change in
+        // the background so a deletion from another device is picked up
+        // without a reload.
+        void signOutIfAccountGone().then((signedOut) => {
+          if (signedOut) router.replace(SIGNED_OUT_LANDING);
+        });
+      }
 
       primeStorageUserScope(session?.user?.id ?? null);
 
@@ -160,6 +205,24 @@ export default function AppGuard({ children }: { children: React.ReactNode }) {
       active = false;
     };
   }, [pathname, router]);
+
+  // Switching back to this tab/window (or reopening the PWA from the
+  // background) doesn't change the route, so recheck the account here too.
+  useEffect(() => {
+    function onVisible() {
+      if (document.visibilityState !== "visible" || !hydratedUserId.current) return;
+      void signOutIfAccountGone().then((signedOut) => {
+        if (signedOut) router.replace(SIGNED_OUT_LANDING);
+      });
+    }
+
+    window.addEventListener("focus", onVisible);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("focus", onVisible);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [router]);
 
   if (readyFor !== pathname) {
     return (
