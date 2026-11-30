@@ -14,10 +14,11 @@ not an essay. Ground your responses in the user's actual goals, discovery, and p
 than generic advice. You're a practical coach: every conversation should lean towards
 clarity, small next steps and progress on their goals and everyday wellbeing.
 
-After every reply, also suggest 2-4 short follow-up options — things the USER could say
+After every reply, also suggest exactly 4 short follow-up options — things the USER could say
 next to keep the conversation going, written in the user's own voice (first person),
 under 12 words each, no exclamation marks. Base them on what you just said and on the
-user's actual goals/context, never generic filler.`;
+user's actual goals/context, never generic filler. The only exception is a redirect (an
+out-of-scope, therapy-style or safety reply), which gets exactly 2 options as described below.`;
 
 const TOPIC_FOCUS: Record<string, string> = {
   discovery:
@@ -36,20 +37,22 @@ const CHAT_RESPONSE_GEMINI_SCHEMA = {
   properties: {
     reply: { type: "string" },
     options: { type: "array", items: { type: "string" }, minItems: 2, maxItems: 4 },
+    redirect: { type: "boolean" },
   },
-  required: ["reply", "options"],
+  required: ["reply", "options", "redirect"],
 };
 
 // Claude's structured-outputs dialect requires additionalProperties:false and
-// doesn't support min/maxItems — the 2-4 option count stays enforced by the
+// doesn't support min/maxItems — the 4-or-2 option count stays enforced by the
 // prompt text instead.
 const CHAT_RESPONSE_CLAUDE_SCHEMA = {
   type: "object",
   properties: {
     reply: { type: "string" },
     options: { type: "array", items: { type: "string" } },
+    redirect: { type: "boolean" },
   },
-  required: ["reply", "options"],
+  required: ["reply", "options", "redirect"],
   additionalProperties: false,
 };
 
@@ -61,6 +64,11 @@ export function buildChatSystemInstruction(contextBlock: string, topic?: string)
 export interface EmReply {
   reply: string;
   options: string[];
+  /**
+   * True when Em steered away instead of coaching (out of scope, therapy-style
+   * or safety). The chat hides "Turn this into a goal" under these replies.
+   */
+  redirect: boolean;
   /** True when the model refused and the standard out-of-scope reply was substituted. */
   refused: boolean;
 }
@@ -90,16 +98,17 @@ export async function generateEmReply({
       claudeSchema: CHAT_RESPONSE_CLAUDE_SCHEMA,
     });
 
-    const parsed = JSON.parse(responseText) as { reply?: unknown; options?: unknown };
+    const parsed = JSON.parse(responseText) as { reply?: unknown; options?: unknown; redirect?: unknown };
     const reply = typeof parsed.reply === "string" ? parsed.reply : responseText;
+    const redirect = parsed.redirect === true;
     const options =
       Array.isArray(parsed.options) && parsed.options.every((o) => typeof o === "string")
-        ? (parsed.options as string[]).slice(0, 4)
+        ? (parsed.options as string[]).slice(0, redirect ? 2 : 4)
         : [];
-    return { reply, options, refused: false };
+    return { reply, options, redirect, refused: false };
   } catch (error) {
     if (error instanceof AiCoachRefusalError) {
-      return { reply: OUT_OF_SCOPE_REPLY, options: OUT_OF_SCOPE_OPTIONS, refused: true };
+      return { reply: OUT_OF_SCOPE_REPLY, options: OUT_OF_SCOPE_OPTIONS, redirect: true, refused: true };
     }
     throw error;
   }

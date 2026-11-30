@@ -3,7 +3,7 @@
 import Image from "next/image";
 import { use, useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useRouter } from "next/navigation";
-import { Clock, Compass, Target, X } from "lucide-react";
+import { ArrowRight, Clock, Compass, Target, X } from "lucide-react";
 import { PrimaryButton } from "@/components";
 import { addDiscoveryItem, createGoal, generateId, type DiscoveryPillar, type GoalCategory } from "@/lib/storage";
 
@@ -11,6 +11,8 @@ type ChatMessage = {
   role: "assistant" | "user";
   text: string;
   options?: string[];
+  /** Em steered away (out of scope, therapy-style or safety) — no "Turn this into…". */
+  redirect?: boolean;
   isError?: boolean;
 };
 
@@ -57,7 +59,7 @@ async function askEm(
   message: string,
   history: ChatMessage[],
   topic: string
-): Promise<{ text: string; options: string[]; isError: boolean } & UsageStatus> {
+): Promise<{ text: string; options: string[]; redirect: boolean; isError: boolean } & UsageStatus> {
   const res = await fetch("/api/aicoach", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -69,14 +71,15 @@ async function askEm(
       res.status === 401
         ? "You'll need to sign in for me to give you personalised coaching."
         : "Sorry, something went wrong on my end. Mind trying that again?";
-    return { text, options: [], isError: true };
+    return { text, options: [], redirect: false, isError: true };
   }
 
-  const data = (await res.json()) as { reply?: string; options?: string[] } & UsageStatus;
+  const data = (await res.json()) as { reply?: string; options?: string[]; redirect?: boolean } & UsageStatus;
   const text = data.reply?.trim() || "Sorry, I didn't quite catch that — could you rephrase?";
   return {
     text,
     options: Array.isArray(data.options) ? data.options : [],
+    redirect: data.redirect === true,
     isError: false,
     remaining: data.remaining,
   };
@@ -206,8 +209,8 @@ export default function ChatPage({ params }: { params: Promise<{ topic: string; 
     addMessage({ role: "user", text });
     setIsSending(true);
 
-    const { text: replyText, options, isError, remaining: newRemaining } = await askEm(text, historyForRequest, topic);
-    addMessage({ role: "assistant", text: replyText, options, isError });
+    const { text: replyText, options, redirect, isError, remaining: newRemaining } = await askEm(text, historyForRequest, topic);
+    addMessage({ role: "assistant", text: replyText, options, redirect, isError });
     setIsSending(false);
     applyRemaining(newRemaining);
   };
@@ -389,6 +392,26 @@ export default function ChatPage({ params }: { params: Promise<{ topic: string; 
   };
 
   const hasConversation = messages.some((m) => m.role === "user");
+  // Options, the text box and "Turn this into…" are grouped under Em's
+  // latest reply only, so the text box never ends up far below the chat.
+  const latestMessage = messages[messages.length - 1];
+  const latestIsAssistant = latestMessage?.role === "assistant";
+  const showOptions =
+    latestIsAssistant && !isSending && !chatLimitReached && (latestMessage.options?.length ?? 0) > 0;
+  const showTurnIntoTrigger =
+    latestIsAssistant &&
+    !isSending &&
+    !draft &&
+    !discoveryDraft &&
+    hasConversation &&
+    // Not chatLimitReached: chat stops with one request still held back
+    // *for* this button, so it must stay visible then.
+    !dailyLimitReached &&
+    !latestMessage.isError &&
+    // Never offer to turn an out-of-scope or crisis exchange into a goal.
+    !latestMessage.redirect &&
+    canTurnIntoAction;
+  const inputHint = showOptions ? "Or type something else to Em..." : "Type your message to Em...";
   const canSaveDraft = Boolean(draft?.title.trim()) && (draft?.steps.some((s) => s.trim()) ?? false);
   const canSaveDiscoveryDraft = Boolean(
     discoveryDraft && DISCOVERY_PILLARS.some((pillar) => discoveryDraft[pillar].length > 0)
@@ -396,7 +419,7 @@ export default function ChatPage({ params }: { params: Promise<{ topic: string; 
 
   return (
     <div className="relative min-h-screen bg-slate-100 text-[var(--color-charcoal)]">
-      <div className="mx-auto flex min-h-screen max-w-md flex-col justify-between px-4 py-6 sm:px-6">
+      <div className="mx-auto flex min-h-screen max-w-md flex-col px-4 py-6 sm:px-6">
         <div>
           <div className="mb-6 flex items-center gap-3">
             <button
@@ -426,25 +449,6 @@ export default function ChatPage({ params }: { params: Promise<{ topic: string; 
             <div className="space-y-4">
               {messages.map((message, index) => {
                 const isAssistant = message.role === "assistant";
-                const isLatest = index === messages.length - 1;
-                const showOptions =
-                  isAssistant &&
-                  isLatest &&
-                  !isSending &&
-                  !chatLimitReached &&
-                  (message.options?.length ?? 0) > 0;
-                const showTurnIntoTrigger =
-                  isAssistant &&
-                  isLatest &&
-                  !isSending &&
-                  !draft &&
-                  !discoveryDraft &&
-                  hasConversation &&
-                  // Not chatLimitReached: chat stops with one request still
-                  // held back *for* this button, so it must stay visible then.
-                  !dailyLimitReached &&
-                  !message.isError &&
-                  canTurnIntoAction;
 
                 return (
                   <div key={`${message.role}-${index}`} className="space-y-2">
@@ -481,50 +485,6 @@ export default function ChatPage({ params }: { params: Promise<{ topic: string; 
                       </div>
                     </div>
 
-                    {showOptions && (
-                      <div className="flex flex-wrap gap-2 pl-12">
-                        {message.options!.map((option) => (
-                          <button
-                            key={option}
-                            type="button"
-                            onClick={() => handleOptionClick(option)}
-                            className="rounded-full border border-[var(--color-magenta)]/30 bg-[var(--color-magenta)]/5 px-4 py-2 text-left text-xs font-medium text-[var(--color-magenta)] transition hover:bg-[var(--color-magenta)]/10"
-                          >
-                            {option}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-
-                    {showTurnIntoTrigger && (
-                      <div className="pl-12">
-                        <button
-                          type="button"
-                          onClick={isDiscoveryTopic ? handleExtractDiscovery : handleExtractGoal}
-                          disabled={
-                            isExtracting ||
-                            extractLimitReached
-                          }
-                          className="inline-flex items-center gap-2 rounded-full bg-brand-gradient px-4 py-2 text-xs font-semibold text-white shadow-[0_4px_12px_rgba(188,3,185,0.25)] transition hover:scale-[1.02] disabled:opacity-60"
-                        >
-                          {isDiscoveryTopic ? (
-                            <Compass className="h-3.5 w-3.5" />
-                          ) : (
-                            <Target className="h-3.5 w-3.5" />
-                          )}
-                          {isExtracting
-                            ? "Pulling this together…"
-                            : extractLimitReached
-                            ? "Already used today"
-                            : isDiscoveryTopic
-                            ? "Turn this into discovery notes"
-                            : "Turn this into a goal"}
-                        </button>
-                        {extractError && (
-                          <p className="mt-2 text-xs text-red-500">{extractError}</p>
-                        )}
-                      </div>
-                    )}
                   </div>
                 );
               })}
@@ -533,6 +493,81 @@ export default function ChatPage({ params }: { params: Promise<{ topic: string; 
                   <div className="rounded-3xl p-4 shadow-sm bg-white text-slate-400 text-sm shadow-[0_1px_4px_rgba(0,0,0,0.05)]">
                     Em is thinking…
                   </div>
+                </div>
+              )}
+
+              {showOptions && (
+                <div className="grid grid-cols-2 gap-2">
+                  {latestMessage.options!.map((option) => (
+                    <button
+                      key={option}
+                      type="button"
+                      onClick={() => handleOptionClick(option)}
+                      className="flex min-h-[46px] items-center justify-center rounded-2xl border border-[var(--color-magenta)]/30 bg-[var(--color-magenta)]/5 px-3 py-2 text-center text-xs font-medium leading-snug text-[var(--color-magenta)] transition hover:bg-[var(--color-magenta)]/10"
+                    >
+                      {option}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {!chatLimitReached && (
+                <form
+                  onSubmit={handleSend}
+                  className="em-composer my-1 flex items-end gap-2 rounded-2xl bg-white py-1.5 pl-4 pr-1.5"
+                >
+                  <div className="relative min-w-0 flex-1">
+                    <textarea
+                      ref={chatInputRef}
+                      value={inputValue}
+                      onChange={(e) => setInputValue(e.target.value)}
+                      onKeyDown={handleInputKeyDown}
+                      placeholder={inputHint}
+                      aria-label="Message to Em"
+                      disabled={isSending}
+                      rows={1}
+                      className="thin-scrollbar block w-full resize-none bg-transparent py-2.5 text-sm leading-relaxed text-[var(--color-charcoal)] outline-none placeholder:text-transparent disabled:opacity-60"
+                    />
+                    {!inputValue && (
+                      <span
+                        aria-hidden="true"
+                        className={`pointer-events-none absolute inset-x-0 top-2.5 truncate text-sm leading-relaxed ${
+                          showOptions ? "em-hint-shimmer font-medium" : "text-[var(--color-text-subtle)]"
+                        }`}
+                      >
+                        {inputHint}
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={isSending}
+                    aria-label="Send"
+                    className="mb-0.5 flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-brand-gradient text-white transition hover:scale-[1.04] disabled:opacity-60"
+                  >
+                    <ArrowRight className="h-[18px] w-[18px]" />
+                  </button>
+                </form>
+              )}
+
+              {showTurnIntoTrigger && (
+                <div>
+                  <button
+                    type="button"
+                    onClick={isDiscoveryTopic ? handleExtractDiscovery : handleExtractGoal}
+                    disabled={isExtracting || extractLimitReached}
+                    className="flex w-full items-center justify-center gap-2 rounded-2xl bg-brand-gradient px-4 py-3 text-xs font-semibold text-white shadow-[0_4px_12px_rgba(188,3,185,0.25)] transition hover:scale-[1.02] disabled:opacity-60"
+                  >
+                    {isDiscoveryTopic ? <Compass className="h-3.5 w-3.5" /> : <Target className="h-3.5 w-3.5" />}
+                    {isExtracting
+                      ? "Pulling this together…"
+                      : extractLimitReached
+                      ? "Already used today"
+                      : isDiscoveryTopic
+                      ? "Turn this into discovery notes"
+                      : "Turn this into a goal"}
+                  </button>
+                  {extractError && <p className="mt-2 text-xs text-red-500">{extractError}</p>}
                 </div>
               )}
 
@@ -761,28 +796,7 @@ export default function ChatPage({ params }: { params: Promise<{ topic: string; 
             )}
             {extractError && <p className="mt-3 text-xs text-red-500">{extractError}</p>}
           </div>
-        ) : chatLimitReached && (draft || discoveryDraft) ? null : (
-          <form onSubmit={handleSend} className="mt-6 space-y-4">
-            <textarea
-              ref={chatInputRef}
-              value={inputValue}
-              onChange={(e) => setInputValue(e.target.value)}
-              onKeyDown={handleInputKeyDown}
-              placeholder="Type your message to Em..."
-              disabled={isSending}
-              rows={1}
-              className="thin-scrollbar w-full resize-none rounded-3xl border border-gray-200 bg-white py-4 pl-5 pr-6 text-sm leading-relaxed text-[var(--color-charcoal)] outline-none transition focus:border-[var(--color-magenta)] focus:ring-2 focus:ring-[var(--color-magenta)]/20 disabled:opacity-60"
-            />
-            <PrimaryButton
-              type="submit"
-              fullWidth={true}
-              disabled={isSending}
-              className="w-full rounded-full py-4 text-base disabled:opacity-60"
-            >
-              {isSending ? "Sending…" : "Send"}
-            </PrimaryButton>
-          </form>
-        )}
+        ) : null}
       </div>
     </div>
   );
