@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { AI_COACH_MOCK, checkAndIncrementGoalExtractUsage } from "@/lib/aicoach-context";
-import { generateAiCoachJson, type ChatTurn } from "@/lib/aicoach-provider";
+import { describeAiCoachError, generateAiCoachJson, type ChatTurn } from "@/lib/aicoach-provider";
 
 const GOAL_CATEGORIES = [
   "Wellbeing",
@@ -136,7 +136,7 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ title, category, whyMatters, steps, remaining, limitReached });
   } catch (error) {
-    console.error("AI Coach goal extraction failed", error);
+    console.error("AI Coach goal extraction failed:", describeAiCoachError(error));
     return NextResponse.json({ error: "Failed to extract a goal", remaining, limitReached }, { status: 500 });
   }
 }

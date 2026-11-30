@@ -9,7 +9,7 @@ import {
 } from "@/lib/aicoach-context";
 import { CRISIS_REPLY, detectCrisisLanguage } from "@/lib/aicoach-guardrails";
 import { generateEmReply } from "@/lib/aicoach-chat";
-import type { ChatTurn } from "@/lib/aicoach-provider";
+import { describeAiCoachError, type ChatTurn } from "@/lib/aicoach-provider";
 
 export async function POST(req: Request) {
   const { message, history, topic } = (await req.json()) as {
@@ -86,7 +86,7 @@ export async function POST(req: Request) {
     }
     return NextResponse.json({ reply, options, redirect, safety, remaining, limitReached });
   } catch (error) {
-    console.error("AI Coach request failed", error);
+    console.error("AI Coach request failed:", describeAiCoachError(error));
     return NextResponse.json({ error: "Failed to get a response" }, { status: 500 });
   }
 }

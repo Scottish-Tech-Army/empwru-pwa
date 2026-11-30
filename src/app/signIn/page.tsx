@@ -29,7 +29,7 @@ export default function SignupPage() {
 
   const handleSignInAccount = async () => {
     // Handle sign-up logic here
-    const { data, error } = await supabase.auth.signInWithPassword({
+    const { error } = await supabase.auth.signInWithPassword({
       email,
       password,
     });
@@ -39,7 +39,6 @@ export default function SignupPage() {
       return;
     }
 
-    console.log(data.user);
     router.push("/");
   };
 
