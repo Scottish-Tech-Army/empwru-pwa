@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { AI_COACH_MOCK, checkAndIncrementDiscoveryExtractUsage } from "@/lib/aicoach-context";
-import { generateAiCoachJson, type ChatTurn } from "@/lib/aicoach-provider";
+import { describeAiCoachError, generateAiCoachJson, type ChatTurn } from "@/lib/aicoach-provider";
 
 const EXTRACT_DISCOVERY_SYSTEM_INSTRUCTION = `You read a coaching conversation between a user and Em, empwrU's AI coach,
 and pull out any self-awareness items the user genuinely surfaced — things they said about
@@ -125,7 +125,7 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ skills, qualities, values, interests, remaining, limitReached });
   } catch (error) {
-    console.error("AI Coach discovery extraction failed", error);
+    console.error("AI Coach discovery extraction failed:", describeAiCoachError(error));
     return NextResponse.json({ error: "Failed to extract discovery notes", remaining, limitReached }, { status: 500 });
   }
 }

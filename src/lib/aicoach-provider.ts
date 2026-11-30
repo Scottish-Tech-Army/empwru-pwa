@@ -1,5 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { GoogleGenAI } from "@google/genai";
+import { ApiError, GoogleGenAI } from "@google/genai";
 
 /**
  * Which model backs the AI Coach. AI_COACH_PROVIDER=claude uses Claude, and
@@ -42,6 +42,37 @@ export class AiCoachRefusalError extends Error {
     super(message);
     this.name = "AiCoachRefusalError";
   }
+}
+
+/**
+ * A technical failure from the model call (empty or cut-off reply). Its
+ * message is always one of the fixed strings below, never model output, so
+ * it's safe to log.
+ */
+export class AiCoachProviderError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AiCoachProviderError";
+  }
+}
+
+/**
+ * A log-safe summary of an AI Coach failure. Only fixed messages and HTTP
+ * statuses are included: a JSON parse error's message quotes the model's
+ * reply, and a provider error's message can echo request content, so either
+ * could put chat text or participant details into server logs.
+ */
+export function describeAiCoachError(error: unknown): string {
+  if (error instanceof AiCoachProviderError || error instanceof AiCoachRefusalError) {
+    return `${error.name}: ${error.message}`;
+  }
+  if (error instanceof Anthropic.APIError || error instanceof ApiError) {
+    return `${error.name} (status ${error.status})`;
+  }
+  if (error instanceof SyntaxError) {
+    return "SyntaxError: the model's reply wasn't valid JSON";
+  }
+  return error instanceof Error ? error.name : typeof error;
 }
 
 // Gemini finish reasons that mean the reply was blocked for safety/policy
@@ -93,7 +124,7 @@ export async function generateAiCoachJson({
     // would otherwise reach JSON.parse("") and throw a confusing
     // "Unexpected end of JSON input" instead of a clear error.
     if (!response.text) {
-      throw new Error("Gemini returned no text content");
+      throw new AiCoachProviderError("Gemini returned no text content");
     }
     return response.text;
   }
@@ -114,14 +145,14 @@ export async function generateAiCoachJson({
     // The response was cut off before finishing — content, if any, is
     // partial/invalid JSON. Fail clearly here rather than letting truncated
     // text reach JSON.parse and throw a cryptic syntax error downstream.
-    throw new Error("Claude's response was cut off before it finished");
+    throw new AiCoachProviderError("Claude's response was cut off before it finished");
   }
 
   const textBlock = response.content.find(
     (block): block is Anthropic.TextBlock => block.type === "text"
   );
   if (!textBlock?.text) {
-    throw new Error("Claude returned no text content");
+    throw new AiCoachProviderError("Claude returned no text content");
   }
   return textBlock.text;
 }
