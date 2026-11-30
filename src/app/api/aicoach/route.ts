@@ -7,7 +7,7 @@ import {
   fetchAiCoachContext,
   getTodayAiCoachUsage,
 } from "@/lib/aicoach-context";
-import { CRISIS_OPTIONS, CRISIS_REPLY, detectCrisisLanguage } from "@/lib/aicoach-guardrails";
+import { CRISIS_REPLY, detectCrisisLanguage } from "@/lib/aicoach-guardrails";
 import { generateEmReply } from "@/lib/aicoach-chat";
 import type { ChatTurn } from "@/lib/aicoach-provider";
 
@@ -38,7 +38,7 @@ export async function POST(req: Request) {
   if (detectCrisisLanguage(message)) {
     console.log("[aicoach] crisis language detected — returning signposting, skipping model call");
     const { remaining, limitReached } = await getTodayAiCoachUsage(supabase, user.id);
-    return NextResponse.json({ reply: CRISIS_REPLY, options: CRISIS_OPTIONS, remaining, limitReached });
+    return NextResponse.json({ reply: CRISIS_REPLY, options: [], redirect: true, safety: true, remaining, limitReached });
   }
 
   // Usage is checked/incremented against the real DB even in mock mode, so
@@ -52,6 +52,8 @@ export async function POST(req: Request) {
     return NextResponse.json({
       reply: "That's a good place to pause for today.",
       options: [],
+      redirect: false,
+      safety: false,
       remaining,
       limitReached,
     });
@@ -67,19 +69,22 @@ export async function POST(req: Request) {
       options: [
         "Tell me more about that",
         "What should I focus on this week",
+        "Help me plan my next step",
         "I want to talk about something else",
       ],
+      redirect: false,
+      safety: false,
       remaining,
       limitReached,
     });
   }
 
   try {
-    const { reply, options, refused } = await generateEmReply({ message, history: history ?? [], topic, contextBlock });
+    const { reply, options, redirect, safety, refused } = await generateEmReply({ message, history: history ?? [], topic, contextBlock });
     if (refused) {
       console.log("[aicoach] model refused — returning out-of-scope reply");
     }
-    return NextResponse.json({ reply, options, remaining, limitReached });
+    return NextResponse.json({ reply, options, redirect, safety, remaining, limitReached });
   } catch (error) {
     console.error("AI Coach request failed", error);
     return NextResponse.json({ error: "Failed to get a response" }, { status: 500 });

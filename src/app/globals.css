@@ -335,3 +335,63 @@ h2 {
   -webkit-background-clip: text;
   background-clip: text;
 }
+
+/* ================================================================
+   AI Coach chat text box
+   ================================================================ */
+
+/* Always glows so it stands out under Em's options; glows harder while the
+   cursor is in it. */
+.em-composer {
+  border: 1.5px solid rgba(188, 3, 185, 0.55);
+  box-shadow: 0 0 0 4px rgba(188, 3, 185, 0.12), 0 6px 18px rgba(188, 3, 185, 0.16);
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.em-composer:focus-within {
+  border-color: var(--color-magenta);
+  box-shadow: 0 0 0 5px rgba(188, 3, 185, 0.22), 0 8px 24px rgba(188, 3, 185, 0.26);
+}
+
+/* Hint text: still for 3s, then a brand-gradient band sweeps across in
+   1.5s. Stops while the text box has focus. */
+@keyframes em-hint-shimmer {
+  0%,
+  67% {
+    background-position: 100% 0;
+  }
+
+  100% {
+    background-position: 0% 0;
+  }
+}
+
+.em-hint-shimmer {
+  background: linear-gradient(90deg,
+      var(--color-text-subtle) 0%,
+      var(--color-text-subtle) 34%,
+      var(--color-deep-violet) 42%,
+      var(--color-magenta) 50%,
+      var(--color-pumpkin) 58%,
+      var(--color-text-subtle) 66%,
+      var(--color-text-subtle) 100%);
+  background-size: 300% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: em-hint-shimmer 4.5s ease-in-out infinite;
+}
+
+.em-composer:focus-within .em-hint-shimmer {
+  animation: none;
+  background: none;
+  color: var(--color-text-subtle);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .em-hint-shimmer {
+    animation: none;
+    background: none;
+    color: var(--color-text-subtle);
+  }
+}
